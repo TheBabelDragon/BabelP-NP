@@ -4,7 +4,7 @@
 
 > This is research infrastructure, **not** a claimed solution to P vs NP.
 
-## Status: Genesis v0.1
+## Status: Genesis v0.1 (integrity-hardened)
 
 BabelP-NP provides a deterministic, reproducible framework for:
 
@@ -16,6 +16,13 @@ BabelP-NP provides a deterministic, reproducible framework for:
 - Measuring empirical scaling while keeping observations separate from proofs
 - Exporting reproducible experiment artifacts (JSON/CSV)
 - Exposing versioned API contracts for future ecosystem adapters
+
+### Integrity notes (v0.1.1)
+
+- DPLL restores the **complete** assignment state on backtrack (no leakage of unit-propagated or pure-literal assignments across sibling branches).
+- UNSAT claims are **never** treated as verified solely because a solver reports UNSAT.
+- Verification levels: `verified` | `cross_checked` | `unverified`.
+- Solver status and verification status are recorded as distinct fields.
 
 ## Quick Start
 
@@ -38,7 +45,7 @@ pytest -q
 ## Core Principles
 
 1. **Never report SAT without a verifiable witness.**
-2. **Never report UNSAT without a valid proof or independently verified exhaustive reference result.**
+2. **Never treat an UNSAT claim as proven without an independent certificate or bounded exhaustive check.**
 3. **Empirical observations are not theorems.**
 4. **Reductions must preserve YES/NO answers and be resource-accounted.**
 5. **All experiments are reproducible from recorded provenance.**

@@ -16,14 +16,18 @@ Produces:
 
 ## Experiment Record Schema
 
-See `docs/API_CONTRACTS.md` and `observatory.metrics.ExperimentRecord`.
+Every trial records **separately**:
 
-Every record includes:
+| Field | Description |
+|-------|-------------|
+| `result_status` | Solver-reported status (`SAT` / `UNSAT` / …) |
+| `verification.ok` | Whether independent verification succeeded |
+| `verification.level` | `verified` \| `cross_checked` \| `unverified` |
+| `verification.method` | `witness_check` \| `exhaustive` \| `cross_check` \| `none` |
+| `solver_id` / `solver_version` / `solver_config` / `seed` | Full provenance |
 
-- Source revision / solver version
-- Instance hash
-- Configuration hash (via config dict)
-- Random seed
-- Hardware/runtime metadata
-- Start/end timestamps
-- Result + verification status
+An UNSAT result without proof or exhaustive verification remains **visibly unverified** in demonstration output and exported artifacts.
+
+## Reproducibility
+
+See [REPRODUCIBILITY.md](REPRODUCIBILITY.md).

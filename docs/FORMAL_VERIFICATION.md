@@ -19,6 +19,18 @@ A minimal Lean 4 workspace is prepared under `lean/`.
 - No complete proofs yet
 - Distinction between tested code and mechanically verified claims is enforced in documentation and experiment records
 
+## Verification Levels (runtime)
+
+| Level | Meaning |
+|-------|---------|
+| `verified` | SAT witness validated against the formula, **or** UNSAT established by bounded exhaustive enumeration |
+| `cross_checked` | An independent solver agrees on UNSAT; **not** a mathematical certificate |
+| `unverified` | Claim recorded but not independently established |
+
+An UNSAT claim without an exhaustive check or other supported certificate is **unverified** (`ok=False`).
+Cross-check agreement is recorded as `cross_checked` and must not be silently promoted to `verified`.
+
 ## Policy
 
 Do not claim a general P vs NP resolution without a complete, independently scrutinized mathematical proof.
+Empirical solver performance is never a complexity proof or lower bound.

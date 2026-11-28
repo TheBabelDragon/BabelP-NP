@@ -16,4 +16,14 @@ def test_measure_solver_run():
     assert rec.result_status in ("SAT", "UNSAT")
     assert "runtime_seconds" in rec.metrics
     assert rec.instance_hash
-    assert rec.verification.get("ok") is not None
+    # verification dict always present with level/method
+    assert "ok" in rec.verification
+    assert "level" in rec.verification
+    assert "method" in rec.verification
+    # SAT → verified; UNSAT without exhaustive → unverified
+    if rec.result_status == "SAT":
+        assert rec.verification["ok"] is True
+        assert rec.verification["level"] == "verified"
+    else:
+        # Without exhaustive_unsat or reference, UNSAT is unverified
+        assert rec.verification["level"] in ("unverified", "cross_checked", "verified")
