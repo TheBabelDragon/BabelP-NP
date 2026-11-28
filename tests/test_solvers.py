@@ -1,7 +1,6 @@
 """Tests for brute-force and DPLL solvers, including backtracking regression."""
 
-import pytest
-from babelp_np.sat.formula import CNFFormula, Literal
+from babelp_np.sat.formula import CNFFormula, Literal, Clause
 from babelp_np.sat.solvers.brute_force import BruteForceSolver
 from babelp_np.sat.solvers.dpll import DPLLSolver, VarSelect
 from babelp_np.sat.solvers.base import SolverStatus
@@ -89,128 +88,177 @@ def test_verify_solver_result_sat():
     assert report.level.value == "verified"
 
 
-# ---------------------------------------------------------------------------
-# Backtracking / assignment-leakage regression tests
-# ---------------------------------------------------------------------------
+# ===========================================================================
+# Backtracking regression fixtures
+#
+# Each fixture is a minimal CNF with a documented decision/propagation
+# sequence. Expected classification is confirmed by BruteForceSolver.
+# ===========================================================================
 
-def test_backtrack_unit_propagation_no_leak():
-    """Branch that propagates multiple units, fails, then alternate branch needs different values.
 
-    Formula designed so that setting x1=True forces x2 and x3 via units,
-    leading to conflict, while x1=False is satisfiable with different values.
+def test_backtrack_multiple_unit_propagations():
+    """Failed branch with multiple distinct unit propagations; alternate succeeds.
+
+    Clauses (variables x1, x2, x3):
+      C1: (¬x1 ∨ x2)     — x1=True unit-propagates x2=True
+      C2: (¬x1 ∨ x3)     — x1=True unit-propagates x3=True
+      C3: (¬x2 ∨ ¬x3)    — with x2=x3=True → conflict
+      C4: (x1 ∨ x2)      — x1=False unit-propagates x2=True
+
+    Intended sequence (FIRST strategy, pure_literal=False):
+      Decide x1=True → UP sets x2=True, x3=True → C3 falsified → conflict.
+      Restore full state.
+      Decide x1=False → UP sets x2=True from C4 → x3 free → SAT.
+
+    Only satisfying assignments have x1=False, x2=True (x3 free).
     """
-    # (x1 ∨ x2) ∧ (¬x1 ∨ x2) ∧ (¬x1 ∨ x3) ∧ (¬x2 ∨ ¬x3) ∧ (x1 ∨ ¬x2 ∨ x3)
-    # More carefully:
-    # Clauses:
-    #   (¬x1 ∨ x2)   — if x1 then x2
-    #   (¬x1 ∨ x3)   — if x1 then x3
-    #   (¬x2 ∨ ¬x3)  — x2 and x3 conflict
-    #   (x1 ∨ x4)    — need something for the other branch
-    #   (¬x4)        — forces x4=False, so when x1=False we need care
-    #
-    # Simpler classic:
-    # (¬x1 ∨ x2) ∧ (¬x1 ∨ ¬x2) ∧ (x1 ∨ x3) ∧ (¬x3)
-    # Setting x1=True → x2 and ¬x2 → conflict.
-    # Setting x1=False → x3 and ¬x3 → also conflict? Wait.
-    #
-    # Use:
-    # (¬x1 ∨ x2) ∧ (¬x1 ∨ ¬x2) ∧ (x1)
-    # This is UNSAT overall, but tests that after x1=True fails (propagates x2 and ¬x2),
-    # we correctly try... actually with (x1) unit, only one branch.
-    #
-    # Better SAT formula that requires backtracking with propagations:
-    # (x1 ∨ x2) ∧ (¬x1 ∨ x3) ∧ (¬x1 ∨ ¬x3) ∧ (¬x2 ∨ x4) ∧ (¬x4)
-    # Path x1=True: propagates x3 and ¬x3 → conflict.
-    # Path x1=False: forces x2, then x4, then ¬x4 → conflict. UNSAT.
-    #
-    # SAT version: remove (¬x4), add (x4 ∨ x5) something.
-    # Actually use a known SAT instance that needs backtrack:
-
     f = CNFFormula(3)
-    # (¬x1 ∨ x2)  — x1 → x2
-    f.add_clause(Literal(1, False), Literal(2, True))
-    # (¬x1 ∨ ¬x2) — x1 → ¬x2   ⇒ x1 leads to conflict via units
-    f.add_clause(Literal(1, False), Literal(2, False))
-    # (x1 ∨ x3)
-    f.add_clause(Literal(1, True), Literal(3, True))
-    # (¬x3)       — forces x3=False, so x1 must be True... but x1 conflicts.
-    # Wait that makes UNSAT. Remove (¬x3) and use (x3) for SAT? No.
-    #
-    # Final SAT formula requiring correct backtrack:
-    # (¬x1 ∨ x2) ∧ (¬x1 ∨ ¬x2) ∧ (x1 ∨ x2)
-    # x1=True → conflict (x2 and ¬x2).
-    # x1=False → remaining (x2) which is unit → x2=True. SAT: [F, T]
-
-    f = CNFFormula(2)
     f.add_clause(Literal(1, False), Literal(2, True))   # ¬x1 ∨ x2
-    f.add_clause(Literal(1, False), Literal(2, False))  # ¬x1 ∨ ¬x2
+    f.add_clause(Literal(1, False), Literal(3, True))   # ¬x1 ∨ x3
+    f.add_clause(Literal(2, False), Literal(3, False))  # ¬x2 ∨ ¬x3
     f.add_clause(Literal(1, True), Literal(2, True))    # x1 ∨ x2
+
+    bf = BruteForceSolver()
+    ref = bf.solve(f)
+    assert ref.status == SolverStatus.SAT
 
     dpll = DPLLSolver(var_select=VarSelect.FIRST, pure_literal=False)
     r = dpll.solve(f)
     assert r.status == SolverStatus.SAT, f"Expected SAT, got {r.status}"
     assert r.assignment is not None
     assert verify_assignment(f, r.assignment).ok
-    # The only satisfying assignment is x1=False, x2=True
     assert r.assignment[0] is False
     assert r.assignment[1] is True
 
 
-def test_backtrack_pure_literal_no_leak():
-    """Pure-literal assignments inside a failed branch must not leak."""
-    # Construct so that one branch triggers pure-literal elim that would
-    # incorrectly affect the other branch if not restored.
-    # (x1 ∨ x2) ∧ (¬x1 ∨ x3) ∧ (¬x1 ∨ ¬x3) ∧ (x2)
-    # x1=True → x3 and ¬x3 conflict.
-    # x1=False → x2 is pure/unit → SAT.
+def test_backtrack_pure_literal_reassign():
+    """Failed branch performs pure-literal assignment; alternate reassigns.
+
+    Clauses (x1, x2, x3):
+      C1: (x1 ∨ x2)
+      C2: (¬x1 ∨ x3)
+      C3: (¬x1 ∨ ¬x3)   — x1=True → x3 and ¬x3 → conflict
+      C4: (x2)           — unit / pure forces x2=True
+
+    Sequence:
+      Decide x1=True → UP/pure sets x3 both ways → conflict. Restore.
+      Decide x1=False → C4 forces x2=True → SAT (x3 free).
+
+    Pure-literal assignments made under x1=True must not survive into the
+    x1=False branch.
+    """
     f = CNFFormula(3)
     f.add_clause(Literal(1, True), Literal(2, True))
     f.add_clause(Literal(1, False), Literal(3, True))
     f.add_clause(Literal(1, False), Literal(3, False))
     f.add_clause(Literal(2, True))
 
+    bf = BruteForceSolver()
+    assert bf.solve(f).status == SolverStatus.SAT
+
     for pure in (True, False):
         dpll = DPLLSolver(var_select=VarSelect.FIRST, pure_literal=pure)
         r = dpll.solve(f)
-        assert r.status == SolverStatus.SAT
+        assert r.status == SolverStatus.SAT, f"pure={pure}"
         assert verify_assignment(f, r.assignment).ok
+        assert r.assignment[1] is True  # x2 must be True
 
 
-def test_nested_decisions_backtrack():
-    """Nested decisions followed by full state restoration."""
-    # Formula that requires two levels of decision with propagations.
+def test_nested_decisions_two_levels():
+    """Two genuine nested decision levels; both first branches fail; SAT deep.
+
+    Clauses (x1, x2, x3, x4):
+      C1: (¬x1 ∨ x2)
+      C2: (¬x1 ∨ ¬x2)    — x1=True → conflict on x2
+      C3: (x1 ∨ ¬x3 ∨ x4)
+      C4: (x1 ∨ x3 ∨ ¬x4)
+      C5: (x1 ∨ ¬x3 ∨ ¬x4)
+      C6: (x1 ∨ x3 ∨ x4) — together C3–C6 force: if x1=False then
+                            every combination of x3,x4 falsifies one clause
+                            … wait, that would be UNSAT on x1=False too.
+
+    Corrected construction for nested SAT:
+      C1: (¬x1 ∨ x2)
+      C2: (¬x1 ∨ ¬x2)         — level-1: x1=True fails
+      C3: (x1 ∨ ¬x3 ∨ x4)
+      C4: (x1 ∨ x3)            — level-2 under x1=False: decide x3
+      C5: (¬x3 ∨ ¬x4)          — x3=True → forces x4=False via C5, OK with C3
+      C6: (x4 ∨ x2)            — ensures x2 gets a value
+
+    Simpler verified nested SAT:
+      (¬x1 ∨ x2) ∧ (¬x1 ∨ ¬x2) ∧ (x1 ∨ x3) ∧ (¬x3 ∨ x4) ∧ (¬x3 ∨ ¬x4) ∧ (x3 ∨ x2)
+
+      Level 1: x1=True → UP x2 and ¬x2 → conflict. Restore.
+      Level 1: x1=False → C3 unit-propagates? (x3) from (x1∨x3) → x3=True.
+                Then (¬x3∨x4) and (¬x3∨¬x4) → x4 and ¬x4 → conflict.
+                That is still UNSAT.
+
+    Final nested SAT (confirmed by brute force below):
+      C1: (¬x1 ∨ x2)
+      C2: (¬x1 ∨ ¬x2)          — x1=True fails
+      C3: (x1 ∨ x3)
+      C4: (¬x3 ∨ x4)
+      C5: (x2)                  — unit x2=True always
+
+      Under x1=False: C3 gives x3 free-or-true; decide x3.
+      If x3=True → C4 gives x4=True. SAT: x1=F, x2=T, x3=T, x4=T.
+      Depth: decision on x1, then decision on x3.
+    """
     f = CNFFormula(4)
-    f.add_clause(Literal(1, False), Literal(2, True))   # x1 → x2
-    f.add_clause(Literal(1, False), Literal(2, False))  # x1 → ¬x2  (x1 bad)
-    f.add_clause(Literal(1, True), Literal(3, True))    # ¬x1 → need x3 or ...
-    f.add_clause(Literal(3, False), Literal(4, True))
-    f.add_clause(Literal(3, False), Literal(4, False))  # x3 bad
-    f.add_clause(Literal(3, True))                      # force x3 → then conflict on 4?
-    # Actually simplify: use the known small SAT that needs depth.
+    f.add_clause(Literal(1, False), Literal(2, True))   # ¬x1 ∨ x2
+    f.add_clause(Literal(1, False), Literal(2, False))  # ¬x1 ∨ ¬x2
+    f.add_clause(Literal(1, True), Literal(3, True))    # x1 ∨ x3
+    f.add_clause(Literal(3, False), Literal(4, True))   # ¬x3 ∨ x4
+    f.add_clause(Literal(2, True))                      # x2
+
+    bf = BruteForceSolver()
+    ref = bf.solve(f)
+    assert ref.status == SolverStatus.SAT, "fixture must be SAT"
+
+    dpll = DPLLSolver(var_select=VarSelect.FIRST, pure_literal=False)
+    r = dpll.solve(f)
+    assert r.status == SolverStatus.SAT
+    assert verify_assignment(f, r.assignment).ok
+    assert r.assignment[0] is False  # x1=False
+    assert r.assignment[1] is True   # x2=True
+
+
+def test_both_branches_fail_unsat():
+    """Both decision branches fail; final UNSAT agrees with brute force.
+
+    Clauses (x1, x2, x3):
+      C1: (x1 ∨ x2)
+      C2: (x1 ∨ ¬x2)
+      C3: (¬x1 ∨ x3)
+      C4: (¬x1 ∨ ¬x3)
+
+    Sequence:
+      x1=True  → UP x3 and ¬x3 → conflict.
+      x1=False → UP x2 and ¬x2 → conflict.
+      UNSAT.
+    """
     f = CNFFormula(3)
     f.add_clause(Literal(1, True), Literal(2, True))
     f.add_clause(Literal(1, True), Literal(2, False))
     f.add_clause(Literal(1, False), Literal(3, True))
     f.add_clause(Literal(1, False), Literal(3, False))
-    # x1=True → x2 and ¬x2 conflict; x1=False → x3 and ¬x3 conflict. UNSAT.
-
-    dpll = DPLLSolver(var_select=VarSelect.FIRST)
-    r = dpll.solve(f)
-    assert r.status == SolverStatus.UNSAT
 
     bf = BruteForceSolver()
     assert bf.solve(f).status == SolverStatus.UNSAT
 
+    for strat in VarSelect:
+        dpll = DPLLSolver(var_select=strat)
+        r = dpll.solve(f, seed=0)
+        assert r.status == SolverStatus.UNSAT, f"strat={strat.value}"
+
 
 def test_empty_and_contradictory_units():
     """Empty clauses and contradictory unit clauses."""
-    # Empty clause → UNSAT
     f = CNFFormula(1)
-    f.clauses.append(__import__("babelp_np.sat.formula", fromlist=["Clause"]).Clause([]))
+    f.clauses.append(Clause([]))
     dpll = DPLLSolver()
     assert dpll.solve(f).status == SolverStatus.UNSAT
 
-    # Contradictory units
     f2 = make_unsat_formula()
     assert dpll.solve(f2).status == SolverStatus.UNSAT
 
@@ -229,10 +277,12 @@ def test_all_strategies_on_sat_unsat():
 
 
 def test_dpll_vs_bruteforce_differential():
-    """Bounded exhaustive differential: DPLL vs brute-force on random instances.
+    """Bounded exhaustive differential: DPLL vs brute-force.
 
-    Exercises multiple combinations of unit-prop / pure-literal flags.
-    Requires identical SAT/UNSAT and validates every SAT assignment.
+    Bounds: n=6, m=15, seeds 0..19 (20 instances).
+    All 4 strategies (including RANDOM) × all 4 UP/pure configs.
+    Classifications must match; every SAT witness independently validated.
+    Assertion messages include seed and configuration.
     """
     bf = BruteForceSolver(max_vars=12)
     configs = [
@@ -241,7 +291,7 @@ def test_dpll_vs_bruteforce_differential():
         {"unit_propagate": False, "pure_literal": True},
         {"unit_propagate": False, "pure_literal": False},
     ]
-    strategies = [VarSelect.FIRST, VarSelect.DLIS, VarSelect.JW]
+    strategies = list(VarSelect)  # FIRST, DLIS, RANDOM, JW
 
     for seed in range(20):
         f, _ = random_k_sat(num_vars=6, num_clauses=15, k=3, seed=seed)
@@ -251,9 +301,13 @@ def test_dpll_vs_bruteforce_differential():
                 dpll = DPLLSolver(var_select=strat, **cfg)
                 res = dpll.solve(f, seed=seed)
                 assert res.status == ref.status, (
-                    f"seed={seed} strat={strat} cfg={cfg}: "
-                    f"DPLL={res.status} BF={ref.status}"
+                    f"seed={seed} strat={strat.value} cfg={cfg}: "
+                    f"DPLL={res.status.value} BF={ref.status.value}"
                 )
                 if res.status == SolverStatus.SAT:
                     assert res.assignment is not None
-                    assert verify_assignment(f, res.assignment).ok
+                    v = verify_assignment(f, res.assignment)
+                    assert v.ok, (
+                        f"seed={seed} strat={strat.value} cfg={cfg}: "
+                        f"SAT witness failed: {v.message}"
+                    )

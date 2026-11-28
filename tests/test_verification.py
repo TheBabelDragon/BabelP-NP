@@ -1,6 +1,5 @@
 """Regression tests for verification semantics."""
 
-import pytest
 from babelp_np.sat.formula import CNFFormula, Literal
 from babelp_np.sat.solvers.brute_force import BruteForceSolver
 from babelp_np.sat.solvers.dpll import DPLLSolver
@@ -12,6 +11,8 @@ from babelp_np.verification.verifier import (
     VerificationLevel,
     EXHAUSTIVE_UNSAT_VAR_LIMIT,
 )
+from babelp_np.observatory.metrics import measure_solver_run
+from babelp_np.foundry.generators import random_k_sat
 
 
 def _sat_formula():
@@ -37,7 +38,6 @@ def test_sat_valid_witness():
 
 def test_sat_invalid_witness():
     f = _sat_formula()
-    # Both false does not satisfy (x1 ∨ x2)
     rep = verify_assignment(f, [False, False])
     assert not rep.ok
     assert rep.level == VerificationLevel.UNVERIFIED
@@ -51,10 +51,22 @@ def test_sat_missing_witness():
     assert "no assignment" in rep.message.lower()
 
 
-def test_sat_malformed_length():
+def test_sat_assignment_too_short():
     f = _sat_formula()
-    rep = verify_assignment(f, [True])  # too short
+    rep = verify_assignment(f, [True])  # length 1 < 2
     assert not rep.ok
+    assert "!=" in rep.message or "length" in rep.message.lower()
+    assert rep.details.get("expected_length") == 2
+    assert rep.details.get("actual_length") == 1
+
+
+def test_sat_assignment_too_long():
+    f = _sat_formula()
+    rep = verify_assignment(f, [True, False, True])  # length 3 > 2
+    assert not rep.ok
+    assert "!=" in rep.message or "length" in rep.message.lower()
+    assert rep.details.get("expected_length") == 2
+    assert rep.details.get("actual_length") == 3
 
 
 def test_sat_malformed_type():
@@ -62,6 +74,18 @@ def test_sat_malformed_type():
     rep = verify_assignment(f, [1, 0])  # ints, not bools
     assert not rep.ok
     assert "not bool" in rep.message.lower()
+
+
+def test_malformed_never_reaches_evaluation():
+    """Oversized / short / non-bool assignments are rejected before evaluate_cnf."""
+    f = _sat_formula()
+    # If evaluation were reached with wrong length, evaluate_cnf would raise
+    # or silently use a slice. We assert structural rejection instead.
+    for bad in ([True], [True, False, True], ["a", "b"], [1, 0]):
+        rep = verify_assignment(f, bad)
+        assert not rep.ok
+        assert rep.method == "witness_check"
+        assert "Evaluation error" not in rep.message
 
 
 def test_unsat_exhaustive_proof():
@@ -82,7 +106,7 @@ def test_unsat_without_certificate_is_unverified():
     """Unsupported UNSAT claim must NOT produce ok=True."""
     f = _unsat_formula()
     result = SolverResult(status=SolverStatus.UNSAT, solver_id="dpll")
-    rep = verify_solver_result(f, result)  # no reference, no exhaustive
+    rep = verify_solver_result(f, result)
     assert not rep.ok, "UNSAT without proof must not be ok=True"
     assert rep.level == VerificationLevel.UNVERIFIED
     assert rep.method == "none"
@@ -99,7 +123,6 @@ def test_unsat_above_exhaustive_limit():
 
     result = SolverResult(status=SolverStatus.UNSAT, solver_id="dpll")
     rep2 = verify_solver_result(f, result, exhaustive_unsat=True)
-    # Still unverified (limit exceeded, no reference)
     assert not rep2.ok or rep2.level != VerificationLevel.VERIFIED
 
 
@@ -113,7 +136,6 @@ def test_cross_check_agreement():
     assert rep.ok
     assert rep.level == VerificationLevel.CROSS_CHECKED
     assert rep.method == "cross_check"
-    # Cross-check is NOT the same as verified
     assert rep.level != VerificationLevel.VERIFIED
 
 
@@ -122,7 +144,6 @@ def test_cross_check_disagreement():
     bf = BruteForceSolver()
     ref = bf.solve(f)
     assert ref.status == SolverStatus.SAT
-    # Solver falsely claims UNSAT
     result = SolverResult(status=SolverStatus.UNSAT, solver_id="bad")
     rep = verify_solver_result(f, result, reference=ref)
     assert not rep.ok
@@ -137,3 +158,32 @@ def test_sat_solver_result_verified():
     assert rep.ok
     assert rep.level == VerificationLevel.VERIFIED
     assert rep.method == "witness_check"
+
+
+def test_experiment_record_preserves_verification_levels():
+    """Exported experiment records keep verified / cross_checked / unverified distinct."""
+    # SAT → verified
+    f_sat, _ = random_k_sat(4, 6, seed=1)
+    dpll = DPLLSolver()
+    rec_sat = measure_solver_run(dpll, f_sat, "lvl-sat", seed=1)
+    if rec_sat.result_status == "SAT":
+        assert rec_sat.verification["level"] == "verified"
+        assert rec_sat.verification["ok"] is True
+
+    # UNSAT without proof → unverified
+    f_unsat = _unsat_formula()
+    rec_unsat = measure_solver_run(dpll, f_unsat, "lvl-unsat", seed=0)
+    assert rec_unsat.result_status == "UNSAT"
+    assert rec_unsat.verification["level"] == "unverified"
+    assert rec_unsat.verification["ok"] is False
+
+    # UNSAT with reference → cross_checked
+    bf = BruteForceSolver()
+    ref = bf.solve(f_unsat)
+    rec_cc = measure_solver_run(
+        dpll, f_unsat, "lvl-cc", seed=0, reference_result=ref
+    )
+    assert rec_cc.result_status == "UNSAT"
+    assert rec_cc.verification["level"] == "cross_checked"
+    assert rec_cc.verification["ok"] is True
+    assert rec_cc.verification["level"] != "verified"

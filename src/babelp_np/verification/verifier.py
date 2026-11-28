@@ -46,7 +46,12 @@ class VerificationReport:
 def verify_assignment(
     formula: CNFFormula, assignment: Sequence[Any]
 ) -> VerificationReport:
-    """Independently verify a purported satisfying assignment."""
+    """Independently verify a purported satisfying assignment.
+
+    Requires exact length equality with formula.num_vars.
+    Rejects short and oversized assignments before any evaluation.
+    Rejects non-boolean values before any evaluation.
+    """
     if not isinstance(assignment, (list, tuple)):
         return VerificationReport(
             ok=False,
@@ -54,15 +59,19 @@ def verify_assignment(
             level=VerificationLevel.UNVERIFIED,
             method="witness_check",
         )
-    if len(assignment) < formula.num_vars:
+    n = formula.num_vars
+    if len(assignment) != n:
         return VerificationReport(
             ok=False,
-            message=f"Assignment length {len(assignment)} < num_vars {formula.num_vars}",
+            message=(
+                f"Assignment length {len(assignment)} != num_vars {n}"
+            ),
             level=VerificationLevel.UNVERIFIED,
             method="witness_check",
+            details={"expected_length": n, "actual_length": len(assignment)},
         )
-    # Reject non-boolean values
-    for i, v in enumerate(assignment[: formula.num_vars]):
+    # Reject non-boolean values before evaluation
+    for i, v in enumerate(assignment):
         if not isinstance(v, bool):
             return VerificationReport(
                 ok=False,
@@ -71,7 +80,7 @@ def verify_assignment(
                 method="witness_check",
             )
     try:
-        sat = evaluate_cnf(formula, list(assignment[: formula.num_vars]))
+        sat = evaluate_cnf(formula, list(assignment))
     except Exception as e:
         return VerificationReport(
             ok=False,
@@ -85,14 +94,14 @@ def verify_assignment(
             message="Assignment satisfies the formula",
             level=VerificationLevel.VERIFIED,
             method="witness_check",
-            details={"num_vars": formula.num_vars, "num_clauses": len(formula)},
+            details={"num_vars": n, "num_clauses": len(formula)},
         )
     return VerificationReport(
         ok=False,
         message="Assignment does not satisfy the formula",
         level=VerificationLevel.UNVERIFIED,
         method="witness_check",
-        details={"num_vars": formula.num_vars, "num_clauses": len(formula)},
+        details={"num_vars": n, "num_clauses": len(formula)},
     )
 
 
@@ -118,8 +127,6 @@ def exhaustive_unsat_check(
             details={"num_vars": n, "limit": max_vars},
         )
     if n == 0:
-        # Empty formula (no clauses) is SAT; empty with empty clauses is SAT.
-        # If there are empty clauses, UNSAT.
         has_empty = any(len(c) == 0 for c in formula.clauses)
         if has_empty:
             return VerificationReport(
@@ -167,15 +174,13 @@ def verify_solver_result(
     """Verify a solver result with strict semantics.
 
     SAT
-      Require a satisfying assignment; validate against the formula.
+      Require a satisfying assignment of exact length; validate against formula.
       ok=True only after successful witness validation (level=verified).
 
     UNSAT
       Never treat the mere claim of UNSAT as proof.
-      - If exhaustive_unsat=True and n ≤ limit: run exhaustive check.
-      - If a reference solver agrees: record cross_checked (ok=True only for
-        the cross-check agreement path when exhaustive is not requested;
-        level remains cross_checked, not verified).
+      - If exhaustive_unsat=True and n ≤ limit: run exhaustive check → verified.
+      - If a reference solver agrees: record cross_checked (not verified).
       - Otherwise: unverified (ok=False).
 
     An independent solver's agreement is a cross-check, not a mathematical
@@ -208,7 +213,6 @@ def verify_solver_result(
         )
 
     if result.status == SolverStatus.UNSAT:
-        # Optional exhaustive proof path
         if exhaustive_unsat:
             exh = exhaustive_unsat_check(formula, max_vars=exhaustive_var_limit)
             if exh.ok and exh.level == VerificationLevel.VERIFIED:
@@ -222,7 +226,6 @@ def verify_solver_result(
                         **exh.details,
                     },
                 )
-            # Exhaustive refused or found SAT — fall through to other paths
             if not exh.ok and exh.details.get("found_sat"):
                 return VerificationReport(
                     ok=False,
@@ -234,12 +237,7 @@ def verify_solver_result(
                     method="exhaustive",
                     details={"solver_id": result.solver_id, **exh.details},
                 )
-            # Limit exceeded
-            if formula.num_vars > exhaustive_var_limit:
-                # Still allow cross-check recording below
-                pass
 
-        # Cross-check against reference solver
         if reference is not None:
             if reference.status != SolverStatus.UNSAT:
                 return VerificationReport(
@@ -255,7 +253,6 @@ def verify_solver_result(
                         "reference_status": reference.status.value,
                     },
                 )
-            # Agreement is a cross-check, not a formal certificate
             return VerificationReport(
                 ok=True,
                 message="UNSAT agrees with independent reference solver (cross-check only)",
@@ -267,7 +264,6 @@ def verify_solver_result(
                 },
             )
 
-        # No certificate, no exhaustive proof, no reference → unverified
         return VerificationReport(
             ok=False,
             message=(
