@@ -1,12 +1,16 @@
-"""DPLL SAT solver with unit propagation and pure literal elimination."""
+"""DPLL SAT solver with unit propagation and pure literal elimination.
+
+Backtracking restores the complete assignment state (decision + propagations
++ pure literals) so that assignments cannot leak across sibling branches.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from babelp_np.sat.formula import CNFFormula, Literal, Clause, evaluate_cnf
+from babelp_np.sat.formula import CNFFormula, Clause, evaluate_cnf
 from .base import BaseSolver, SolverResult, SolverStatus
 
 
@@ -31,10 +35,14 @@ class DPLLSolver(BaseSolver):
 
     Deterministic given a fixed variable-selection strategy and seed
     (seed only affects RANDOM strategy).
+
+    Assignment state is snapshotted before each decision and fully restored
+    on backtrack, preventing leakage of unit-propagated or pure-literal
+    assignments into sibling branches.
     """
 
     solver_id = "dpll"
-    solver_version = "0.1.0"
+    solver_version = "0.1.1"
 
     def __init__(
         self,
@@ -68,13 +76,19 @@ class DPLLSolver(BaseSolver):
         # Working assignment: None = unassigned, True/False = value
         assignment: List[Optional[bool]] = [None] * formula.num_vars
 
-        # Working clauses as sets of (var_idx_0based, positive)
         def clause_to_set(c: Clause) -> Set[Tuple[int, bool]]:
             return {(lit.var - 1, lit.positive) for lit in c.literals}
 
         clauses: List[Set[Tuple[int, bool]]] = [
             clause_to_set(c) for c in formula.clauses
         ]
+
+        def snapshot() -> List[Optional[bool]]:
+            return list(assignment)
+
+        def restore(snap: List[Optional[bool]]) -> None:
+            for i, v in enumerate(snap):
+                assignment[i] = v
 
         def is_satisfied(clause: Set[Tuple[int, bool]]) -> bool:
             for v, pos in clause:
@@ -103,30 +117,27 @@ class DPLLSolver(BaseSolver):
             """Returns False on conflict, True if progress, None if nothing."""
             changed = False
             while True:
-                units = []
+                units: List[Tuple[int, bool]] = []
                 for cl in clauses:
                     if is_satisfied(cl):
                         continue
                     rem = remaining_lits(cl)
                     if len(rem) == 0:
                         stats.conflicts += 1
-                        return False  # conflict
+                        return False
                     if len(rem) == 1:
                         units.append(rem[0])
                 if not units:
                     return True if changed else None
                 for v, pos in units:
                     if assignment[v] is not None:
-                        # already assigned; check consistency
-                        expected = pos
-                        if assignment[v] != expected:
+                        if assignment[v] != pos:
                             stats.conflicts += 1
                             return False
                         continue
                     assignment[v] = pos
                     stats.propagations += 1
                     changed = True
-            return True
 
         def pure_literal_elim() -> bool:
             """Assign pure literals. Returns True if any assignment made."""
@@ -163,17 +174,14 @@ class DPLLSolver(BaseSolver):
             if self.var_select == VarSelect.RANDOM:
                 return rng.choice(unassigned)
             if self.var_select == VarSelect.DLIS:
-                # count appearances in unsatisfied clauses
                 scores = [0] * formula.num_vars
                 for cl in clauses:
                     if is_satisfied(cl):
                         continue
                     for v, _ in remaining_lits(cl):
                         scores[v] += 1
-                best = max(unassigned, key=lambda v: scores[v])
-                return best
+                return max(unassigned, key=lambda v: scores[v])
             if self.var_select == VarSelect.JW:
-                # Jeroslow-Wang: sum 2^{-|clause|} for clauses containing lit
                 scores = [0.0] * formula.num_vars
                 for cl in clauses:
                     if is_satisfied(cl):
@@ -182,8 +190,7 @@ class DPLLSolver(BaseSolver):
                     w = 2.0 ** (-len(rem))
                     for v, _ in rem:
                         scores[v] += w
-                best = max(unassigned, key=lambda v: scores[v])
-                return best
+                return max(unassigned, key=lambda v: scores[v])
             return unassigned[0]
 
         def all_satisfied() -> bool:
@@ -191,7 +198,8 @@ class DPLLSolver(BaseSolver):
 
         def dpll() -> bool:
             stats.nodes += 1
-            # Unit propagation
+
+            # Unit propagation + pure literals (iteratively)
             if self.unit_propagate:
                 while True:
                     res = unit_propagate()
@@ -199,7 +207,6 @@ class DPLLSolver(BaseSolver):
                         return False
                     if res is None:
                         break
-                    # after propagation, try pure literals again
                     if self.pure_literal:
                         pure_literal_elim()
 
@@ -213,7 +220,6 @@ class DPLLSolver(BaseSolver):
             if all_satisfied():
                 return True
 
-            # Check for empty (falsified) clauses
             for cl in clauses:
                 if is_falsified(cl):
                     stats.conflicts += 1
@@ -221,27 +227,32 @@ class DPLLSolver(BaseSolver):
 
             var = select_var()
             if var is None:
-                # all assigned
                 return all_satisfied()
 
-            # Branch
+            # Snapshot complete state before decision
             stats.decisions += 1
-            # Try True first
+            pre_decision = snapshot()
+
+            # Branch True
             assignment[var] = True
             if dpll():
                 return True
-            # Backtrack
+
+            # Restore complete pre-decision state (not just the decision var)
+            restore(pre_decision)
+
+            # Branch False
             assignment[var] = False
             if dpll():
                 return True
-            assignment[var] = None
+
+            # Both failed — restore again before returning
+            restore(pre_decision)
             return False
 
         sat = dpll()
         if sat:
-            # Fill any remaining unassigned with False (arbitrary)
             final = [False if a is None else a for a in assignment]
-            # Safety: verify
             if not evaluate_cnf(formula, final):
                 return SolverResult(
                     status=SolverStatus.ERROR,
