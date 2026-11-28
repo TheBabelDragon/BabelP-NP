@@ -7,13 +7,15 @@ Demonstrates:
 4. Solver strategies can be compared fairly
 5. Held-out instances evaluated separately
 6. Failed/interrupted runs recorded accurately
+
+Verification status is recorded separately from solver-reported status.
+UNSAT without proof remains visibly unverified.
 """
 
 from __future__ import annotations
 
 import csv
 import json
-import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -51,27 +53,35 @@ def run_demo(output_dir: str = "artifacts") -> Dict[str, Any]:
     }
 
     # --- 2 & 3. Brute force vs DPLL agreement on bounded instances ---
+    # Use exhaustive_unsat where n is small so UNSAT can be verified.
     bf = BruteForceSolver(max_vars=12)
     agreement = []
     for seed in range(5):
         f, prov = random_k_sat(8, 25, k=3, seed=seed)
         ref = bf.solve(f, seed=seed)
         dpll_res = measure_solver_run(
-            dpll, f, f"agree-{seed}", seed=seed,
+            dpll,
+            f,
+            f"agree-{seed}",
+            seed=seed,
             reference_result=ref,
             extra_provenance=prov.to_dict(),
+            exhaustive_unsat=(ref.status == SolverStatus.UNSAT),
         )
         records.append(dpll_res)
+        v = dpll_res.verification
         agreement.append({
             "seed": seed,
             "bf_status": ref.status.value,
             "dpll_status": dpll_res.result_status,
             "agree": ref.status.value == dpll_res.result_status,
-            "verified": dpll_res.verification.get("ok", False),
+            "verification_ok": v.get("ok", False),
+            "verification_level": v.get("level", "unverified"),
+            "verification_method": v.get("method", "none"),
         })
         if ref.status == SolverStatus.SAT and ref.assignment:
-            v = verify_assignment(f, ref.assignment)
-            if not v.ok:
+            wv = verify_assignment(f, ref.assignment)
+            if not wv.ok:
                 summary["verification_failures"] += 1
     summary["agreement_check"] = agreement
 
@@ -85,34 +95,45 @@ def run_demo(output_dir: str = "artifacts") -> Dict[str, Any]:
     for strat in strategies:
         solver = DPLLSolver(var_select=strat)
         rec = measure_solver_run(
-            solver, f_cmp, f"strat-{strat.value}", seed=7,
+            solver,
+            f_cmp,
+            f"strat-{strat.value}",
+            seed=7,
             extra_provenance=prov_cmp.to_dict(),
         )
         records.append(rec)
+        v = rec.verification
         summary["strategy_comparison"].append({
             "strategy": strat.value,
             "status": rec.result_status,
             "nodes": rec.metrics["nodes"],
             "decisions": rec.metrics["decisions"],
             "runtime": rec.metrics["runtime_seconds"],
-            "verified": rec.verification.get("ok", False),
+            "verification_ok": v.get("ok", False),
+            "verification_level": v.get("level", "unverified"),
+            "verification_method": v.get("method", "none"),
         })
 
     # --- 5. Held-out instances (different distribution) ---
     for seed in range(3):
         f_h, prov_h, planted = planted_sat(8, 20, k=3, seed=100 + seed)
         rec = measure_solver_run(
-            dpll, f_h, f"heldout-{seed}", seed=100 + seed,
+            dpll,
+            f_h,
+            f"heldout-{seed}",
+            seed=100 + seed,
             extra_provenance={**prov_h.to_dict(), "distribution": "planted"},
         )
         records.append(rec)
-        # Verify planted assignment works
-        v = verify_assignment(f_h, planted)
+        wv = verify_assignment(f_h, planted)
+        v = rec.verification
         summary["held_out"].append({
             "seed": 100 + seed,
             "status": rec.result_status,
-            "planted_verifies": v.ok,
-            "solver_verified": rec.verification.get("ok", False),
+            "planted_verifies": wv.ok,
+            "verification_ok": v.get("ok", False),
+            "verification_level": v.get("level", "unverified"),
+            "verification_method": v.get("method", "none"),
         })
 
     # --- Export JSON and CSV ---
@@ -135,25 +156,34 @@ def run_demo(output_dir: str = "artifacts") -> Dict[str, Any]:
             fieldnames=[
                 "experiment_id",
                 "solver_id",
+                "solver_version",
                 "result_status",
+                "verification_ok",
+                "verification_level",
+                "verification_method",
                 "nodes",
                 "decisions",
                 "runtime_seconds",
-                "verified",
                 "instance_hash",
+                "seed",
             ],
         )
         writer.writeheader()
         for r in records:
+            v = r.verification
             writer.writerow({
                 "experiment_id": r.experiment_id,
                 "solver_id": r.solver_id,
+                "solver_version": r.solver_version,
                 "result_status": r.result_status,
+                "verification_ok": v.get("ok"),
+                "verification_level": v.get("level"),
+                "verification_method": v.get("method"),
                 "nodes": r.metrics.get("nodes"),
                 "decisions": r.metrics.get("decisions"),
                 "runtime_seconds": r.metrics.get("runtime_seconds"),
-                "verified": r.verification.get("ok"),
                 "instance_hash": r.instance_hash,
+                "seed": r.seed,
             })
 
     # Console report
@@ -163,16 +193,31 @@ def run_demo(output_dir: str = "artifacts") -> Dict[str, Any]:
     print(f"\nDeterminism: {summary['determinism_check']}")
     print(f"\nAgreement (BF vs DPLL):")
     for a in agreement:
-        print(f"  seed={a['seed']}: BF={a['bf_status']} DPLL={a['dpll_status']} agree={a['agree']} verified={a['verified']}")
+        print(
+            f"  seed={a['seed']}: BF={a['bf_status']} DPLL={a['dpll_status']} "
+            f"agree={a['agree']} level={a['verification_level']} "
+            f"method={a['verification_method']}"
+        )
     print(f"\nStrategy comparison:")
     for s in summary["strategy_comparison"]:
-        print(f"  {s['strategy']}: status={s['status']} nodes={s['nodes']} decisions={s['decisions']} t={s['runtime']:.4f}s verified={s['verified']}")
+        print(
+            f"  {s['strategy']}: status={s['status']} nodes={s['nodes']} "
+            f"decisions={s['decisions']} t={s['runtime']:.4f}s "
+            f"level={s['verification_level']}"
+        )
     print(f"\nHeld-out (planted):")
     for h in summary["held_out"]:
-        print(f"  seed={h['seed']}: status={h['status']} planted_ok={h['planted_verifies']} verified={h['solver_verified']}")
+        print(
+            f"  seed={h['seed']}: status={h['status']} "
+            f"planted_ok={h['planted_verifies']} level={h['verification_level']}"
+        )
     print(f"\nVerification failures: {summary['verification_failures']}")
     print(f"\nArtifacts written to {json_path} and {csv_path}")
-    print("\nNOTE: These results are empirical observations, not proofs about P vs NP.")
+    print(
+        "\nNOTE: Solver status and verification level are recorded separately. "
+        "UNSAT without proof remains unverified. "
+        "These results are empirical observations, not proofs about P vs NP."
+    )
     return summary
 
 

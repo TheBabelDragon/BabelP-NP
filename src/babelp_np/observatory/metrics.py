@@ -39,8 +39,8 @@ class ExperimentRecord:
     seed: Optional[int]
     instance_hash: str
     instance_meta: Dict[str, Any]
-    result_status: str
-    verification: Dict[str, Any]
+    result_status: str  # solver-reported status
+    verification: Dict[str, Any]  # ok, level, method, message, ...
     metrics: Dict[str, Any]
     provenance: Dict[str, Any]
     timestamp_start: str
@@ -76,8 +76,14 @@ def measure_solver_run(
     seed: Optional[int] = None,
     reference_result: Optional[SolverResult] = None,
     extra_provenance: Optional[Dict[str, Any]] = None,
+    *,
+    exhaustive_unsat: bool = False,
 ) -> ExperimentRecord:
-    """Run solver under measurement and produce a reproducible record."""
+    """Run solver under measurement and produce a reproducible record.
+
+    Verification is recorded separately from solver-reported status.
+    UNSAT without proof or exhaustive check remains visibly unverified.
+    """
     t0 = time.perf_counter()
     ts_start = datetime.now(timezone.utc).isoformat()
     tracemalloc.start()
@@ -100,7 +106,12 @@ def measure_solver_run(
         instance_clauses=len(formula.clauses),
     )
 
-    vrep = verify_solver_result(formula, result, reference=reference_result)
+    vrep = verify_solver_result(
+        formula,
+        result,
+        reference=reference_result,
+        exhaustive_unsat=exhaustive_unsat,
+    )
 
     return ExperimentRecord(
         experiment_id=experiment_id,
@@ -116,7 +127,7 @@ def measure_solver_run(
             "num_clauses": len(formula.clauses),
         },
         result_status=result.status.value,
-        verification={"ok": vrep.ok, "message": vrep.message, **vrep.details},
+        verification=vrep.to_dict(),
         metrics=asdict(metrics),
         provenance=extra_provenance or {},
         timestamp_start=ts_start,
