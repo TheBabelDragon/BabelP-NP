@@ -70,7 +70,6 @@ def verify_assignment(
             method="witness_check",
             details={"expected_length": n, "actual_length": len(assignment)},
         )
-    # Reject non-boolean values before evaluation
     for i, v in enumerate(assignment):
         if not isinstance(v, bool):
             return VerificationReport(
@@ -111,20 +110,25 @@ def exhaustive_unsat_check(
 ) -> VerificationReport:
     """Enumerate all assignments up to max_vars and confirm none satisfy.
 
-    Returns ok=True / level=verified only when the formula is proven unsatisfiable
-    by exhaustive search within the variable limit.
+    max_vars is clamped to EXHAUSTIVE_UNSAT_VAR_LIMIT so callers cannot
+    accidentally request an unbounded exhaustive search.
     """
+    effective_limit = min(max_vars, EXHAUSTIVE_UNSAT_VAR_LIMIT)
     n = formula.num_vars
-    if n > max_vars:
+    if n > effective_limit:
         return VerificationReport(
             ok=False,
             message=(
                 f"Exhaustive UNSAT verification refused: num_vars={n} exceeds "
-                f"limit={max_vars}"
+                f"limit={effective_limit}"
             ),
             level=VerificationLevel.UNVERIFIED,
             method="exhaustive",
-            details={"num_vars": n, "limit": max_vars},
+            details={
+                "num_vars": n,
+                "limit": effective_limit,
+                "requested_max_vars": max_vars,
+            },
         )
     if n == 0:
         has_empty = any(len(c) == 0 for c in formula.clauses)
@@ -173,18 +177,9 @@ def verify_solver_result(
 ) -> VerificationReport:
     """Verify a solver result with strict semantics.
 
-    SAT
-      Require a satisfying assignment of exact length; validate against formula.
-      ok=True only after successful witness validation (level=verified).
-
-    UNSAT
-      Never treat the mere claim of UNSAT as proof.
-      - If exhaustive_unsat=True and n ≤ limit: run exhaustive check → verified.
-      - If a reference solver agrees: record cross_checked (not verified).
-      - Otherwise: unverified (ok=False).
-
-    An independent solver's agreement is a cross-check, not a mathematical
-    certificate by itself.
+    SAT: require exact-length Boolean witness; ok only after validation.
+    UNSAT: never treat a bare claim as proof. Exhaustive → verified;
+    reference agreement → cross_checked; otherwise unverified.
     """
     if result.status == SolverStatus.SAT:
         if result.assignment is None:
@@ -214,7 +209,9 @@ def verify_solver_result(
 
     if result.status == SolverStatus.UNSAT:
         if exhaustive_unsat:
-            exh = exhaustive_unsat_check(formula, max_vars=exhaustive_var_limit)
+            exh = exhaustive_unsat_check(
+                formula, max_vars=exhaustive_var_limit
+            )
             if exh.ok and exh.level == VerificationLevel.VERIFIED:
                 return VerificationReport(
                     ok=True,
@@ -276,7 +273,7 @@ def verify_solver_result(
                 "solver_id": result.solver_id,
                 "certificate": False,
                 "exhaustive_available": formula.num_vars
-                <= exhaustive_var_limit,
+                <= EXHAUSTIVE_UNSAT_VAR_LIMIT,
             },
         )
 
