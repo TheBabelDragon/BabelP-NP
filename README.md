@@ -4,42 +4,48 @@
 
 > This is research infrastructure, **not** a claimed solution to P vs NP.
 
-## Status: Genesis v0.1 (integrity-hardened)
+## Status: Genesis v0.2 — Proof-Carrying SAT
 
-BabelP-NP provides a deterministic, reproducible framework for:
+BabelP-NP is a proof-carrying computational experimentation platform:
 
 - Registering NP decision problems with formal identities, schemas, and witnesses
 - Solving SAT instances with reference (brute-force) and DPLL solvers
-- Independently verifying satisfying assignments and (where supported) unsatisfiability
+- Independently verifying satisfying assignments
+- **Independent DRAT certificate checking** for UNSAT (generation ≠ verification)
 - Defining typed, testable reductions with resource accounting
-- Generating adversarial and structured instance distributions
-- Measuring empirical scaling while keeping observations separate from proofs
-- Exporting reproducible experiment artifacts (JSON/CSV)
-- Exposing versioned API contracts for future ecosystem adapters
+- Generating adversarial, planted, structured, phase-transition, and hard-UNSAT families
+- Measuring empirical scaling (nodes, decisions, conflicts, propagations, runtime, memory, certificate cost)
+- Immutable experiment manifests, checkpoint/resume, content-addressed artifacts
+- Lean 4 formalization of assignment semantics, CNF evaluation, witness correctness, unit propagation, bounded DPLL, and SAT→3SAT schema
+- Exporting reproducible experiment artifacts (JSON)
+- Versioned API contracts for future ecosystem adapters
 
-### Integrity notes (v0.1.1)
+### Integrity notes (v0.2)
 
-- DPLL restores the **complete** assignment state on backtrack (no leakage of unit-propagated or pure-literal assignments across sibling branches).
+- DPLL restores the **complete** assignment state on backtrack.
 - UNSAT claims are **never** treated as verified solely because a solver reports UNSAT.
 - Verification levels: `verified` | `cross_checked` | `unverified`.
+- Certificate verification is independent of any solver in this repository.
 - Solver status and verification status are recorded as distinct fields.
+- Empirical measurements are never promoted to mathematical complexity claims.
 
 ## Quick Start
 
 ```bash
-# Clone
 git clone https://github.com/TheBabelDragon/BabelP-NP.git
 cd BabelP-NP
-git checkout feat/babelp-np-genesis-v0.1
+git checkout feat/babelp-np-proof-carrying-v0.2
 
-# Install (Python 3.10+)
 pip install -e ".[dev]"
 
-# Run the acceptance demonstration
 python -m babelp_np.experiments.demo_sat
-
-# Run tests
 pytest -q
+```
+
+Lean (optional):
+
+```bash
+cd lean && lake build
 ```
 
 ## Core Principles
@@ -53,14 +59,14 @@ pytest -q
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Module inventory and design
+- [ARCHITECTURE.md](ARCHITECTURE.md)
 - [docs/COMPLEXITY_MODEL.md](docs/COMPLEXITY_MODEL.md)
 - [docs/SAT_ENGINE.md](docs/SAT_ENGINE.md)
-- [docs/REDUCTIONS.md](docs/REDUCTIONS.md)
 - [docs/FORMAL_VERIFICATION.md](docs/FORMAL_VERIFICATION.md)
 - [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)
-- [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md)
 - [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md)
+- [docs/REDUCTIONS.md](docs/REDUCTIONS.md)
+- [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md)
 
 ## License
 
