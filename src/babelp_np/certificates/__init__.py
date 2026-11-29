@@ -22,6 +22,8 @@ from .drat import (
     check_drat,
     check_drup,
     validate_certificate_structure,
+    validate_formula,
+    resolve_profile,
 )
 from .interface import (
     CertificateVerifier,
@@ -46,6 +48,8 @@ __all__ = [
     "check_drat",
     "check_drup",
     "validate_certificate_structure",
+    "validate_formula",
+    "resolve_profile",
     "CertificateVerifier",
     "CertificateGenerationRequest",
     "verify_certificate",
