@@ -39,6 +39,29 @@ class ProofProfile(str, Enum):
     DRUP = "drup"  # RUP-only additions
 
 
+def resolve_profile(profile: object) -> ProofProfile:
+    """Coerce *profile* to ProofProfile or raise ValueError.
+
+    Strings must match enum values exactly (case-insensitive). Arbitrary
+    values never silently fall back to DRAT.
+    """
+    if isinstance(profile, ProofProfile):
+        return profile
+    if isinstance(profile, str):
+        key = profile.strip().lower()
+        for member in ProofProfile:
+            if member.value == key:
+                return member
+        raise ValueError(
+            f"Invalid proof profile {profile!r}; "
+            f"expected one of {[m.value for m in ProofProfile]}"
+        )
+    raise ValueError(
+        f"Invalid proof profile type {type(profile).__name__}: {profile!r}; "
+        f"expected ProofProfile or str"
+    )
+
+
 @dataclass
 class DRATLine:
     is_delete: bool
@@ -164,13 +187,63 @@ def _formula_clauses(formula: CNFFormula) -> List[ClauseF]:
     return [_clause_to_fset(c) for c in formula.clauses]
 
 
-def _validate_formula_vars(formula: CNFFormula) -> None:
-    for c in formula.clauses:
-        for lit in c.literals:
-            if lit.var < 1 or lit.var > formula.num_vars:
+def validate_formula(formula: object) -> None:
+    """Hard-validate CNFFormula structure before checking.
+
+    Raises ValueError on any structural defect. Callers convert to
+    DRATCheckResult rather than letting exceptions escape the public API.
+    """
+    if not isinstance(formula, CNFFormula):
+        raise ValueError(
+            f"Expected CNFFormula, got {type(formula).__name__}"
+        )
+    if not isinstance(formula.num_vars, int) or isinstance(formula.num_vars, bool):
+        raise ValueError(
+            f"num_vars must be a non-negative int, got {formula.num_vars!r}"
+        )
+    if formula.num_vars < 0:
+        raise ValueError(f"num_vars must be non-negative, got {formula.num_vars}")
+    if not isinstance(formula.clauses, list):
+        raise ValueError(
+            f"clauses must be a list, got {type(formula.clauses).__name__}"
+        )
+    for ci, clause in enumerate(formula.clauses):
+        if not isinstance(clause, Clause):
+            raise ValueError(
+                f"clauses[{ci}] must be Clause, got {type(clause).__name__}"
+            )
+        if not isinstance(clause.literals, list):
+            raise ValueError(
+                f"clauses[{ci}].literals must be a list, "
+                f"got {type(clause.literals).__name__}"
+            )
+        for li, lit in enumerate(clause.literals):
+            if not isinstance(lit, Literal):
+                raise ValueError(
+                    f"clauses[{ci}].literals[{li}] must be Literal, "
+                    f"got {type(lit).__name__}"
+                )
+            if not isinstance(lit.var, int) or isinstance(lit.var, bool):
+                raise ValueError(
+                    f"Literal var must be positive int, got {lit.var!r}"
+                )
+            if lit.var < 1:
+                raise ValueError(
+                    f"Literal var must be >= 1, got {lit.var}"
+                )
+            if lit.var > formula.num_vars:
                 raise ValueError(
                     f"Formula literal var={lit.var} outside 1..{formula.num_vars}"
                 )
+            if not isinstance(lit.positive, bool):
+                raise ValueError(
+                    f"Literal polarity must be bool, got {lit.positive!r}"
+                )
+
+
+def _validate_formula_vars(formula: CNFFormula) -> None:
+    """Backward-compatible alias."""
+    validate_formula(formula)
 
 
 def unit_propagate_conflict(
@@ -246,9 +319,10 @@ def check_addition(
     clauses: Sequence[ClauseF],
     literals: Tuple[Lit, ...],
     *,
-    profile: ProofProfile = ProofProfile.DRAT,
+    profile: object = ProofProfile.DRAT,
 ) -> Tuple[bool, str]:
     """Validate an addition under the given proof profile."""
+    profile = resolve_profile(profile)
     candidate = frozenset(literals)
     if has_rup(clauses, candidate):
         return True, "rup"
@@ -277,17 +351,27 @@ class DRATChecker:
         formula: CNFFormula,
         certificate: DRATCertificate,
         *,
-        profile: ProofProfile = ProofProfile.DRAT,
+        profile: object = ProofProfile.DRAT,
     ) -> DRATCheckResult:
         t0 = time.perf_counter()
         try:
-            _validate_formula_vars(formula)
+            profile = resolve_profile(profile)
+        except ValueError as e:
+            return DRATCheckResult(
+                valid=False,
+                message=str(e),
+                runtime_seconds=time.perf_counter() - t0,
+                details={"error": "invalid_profile"},
+            )
+        try:
+            validate_formula(formula)
             validate_certificate_structure(certificate)
         except ValueError as e:
             return DRATCheckResult(
                 valid=False,
                 message=str(e),
                 runtime_seconds=time.perf_counter() - t0,
+                details={"error": "invalid_input"},
             )
 
         bag: Counter = Counter(_formula_clauses(formula))
@@ -388,9 +472,18 @@ def check_drat(
     formula: CNFFormula,
     text: str,
     *,
-    profile: ProofProfile = ProofProfile.DRAT,
+    profile: object = ProofProfile.DRAT,
 ) -> DRATCheckResult:
     """Parse + check. Fresh variables allowed (no max_var at parse)."""
+    try:
+        profile = resolve_profile(profile)
+    except ValueError as e:
+        return DRATCheckResult(
+            valid=False,
+            message=str(e),
+            steps_checked=0,
+            details={"error": "invalid_profile"},
+        )
     try:
         cert = parse_drat(text)
     except ValueError as e:
