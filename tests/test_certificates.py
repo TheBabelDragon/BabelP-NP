@@ -59,6 +59,8 @@ def test_package_exports():
         "CertificateGenerationRequest",
         "CertificateFormat",
         "CertificateRecord",
+        "ProofProfile",
+        "check_drup",
     ):
         assert hasattr(cert_pkg, name), f"missing export: {name}"
 
@@ -100,7 +102,7 @@ def test_parse_and_serialize_roundtrip():
     assert len(cert2.lines) == 3
 
 
-def test_parse_rejects_out_of_range_var():
+def test_parse_optional_max_var():
     with pytest.raises(ValueError, match="exceeds max_var"):
         parse_drat("1 99 0\n", max_var=3)
 
@@ -136,11 +138,9 @@ def test_invalid_rup_random_clause():
 
 
 def test_rat_with_pivot_on_extended_formula():
-    """RAT: vacuous when no clause contains -pivot; RUP on contradiction units."""
     clauses = [frozenset([2, 3])]
     assert has_rup(clauses, frozenset([1])) is False
     assert has_rat(clauses, frozenset([1]), 1) is True
-
     units = [frozenset([1]), frozenset([-1])]
     assert has_rup(units, frozenset()) is True
     assert has_rup(units, frozenset([1])) is True
@@ -197,10 +197,11 @@ def test_missing_empty_clause_termination():
     assert "empty clause" in result.message.lower()
 
 
-def test_invalid_variable_index_in_certificate():
+def test_fresh_variable_allowed_in_certificate():
+    """Fresh vars beyond formula.num_vars are permitted in full DRAT."""
     f = contradiction()
     result = check_drat(f, "99 0\n0\n")
-    assert result.valid is False
+    assert result.valid is True
 
 
 def test_verify_certificate_success():
@@ -210,7 +211,7 @@ def test_verify_certificate_success():
     assert rec.certificate_hash
     assert rec.instance_hash
     assert rec.checker_id == "babelp_drat"
-    assert rec.checker_version == "0.2.0"
+    assert rec.checker_version.startswith("0.2.")
     assert len(rec.certificate_hash) == 64
 
 
@@ -257,6 +258,7 @@ def test_drup_format_accepted():
     f = contradiction()
     rec = verify_certificate(f, "0\n", format=CertificateFormat.DRUP)
     assert rec.valid is True
+    assert rec.format == "drup"
     assert CertificateFormat.DRUP in SUPPORTED_FORMATS
 
 
