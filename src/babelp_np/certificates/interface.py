@@ -1,6 +1,10 @@
 """Certificate verification interface — generation is separate from verification.
 
 Solver-reported UNSAT is never promoted to verified without independent evidence.
+
+Instance identity is always derived from the supplied CNFFormula. Caller-supplied
+instance_hash values are treated only as claims to be checked, never as proof of
+formula identity.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ import json
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, Optional
 
 from babelp_np.sat.formula import CNFFormula
 from .schema import (
@@ -22,10 +26,12 @@ from .drat import (
     DRATChecker,
     parse_drat,
     DRATCheckResult,
+    ProofProfile,
 )
 
 
 def _instance_hash(formula: CNFFormula) -> str:
+    """SHA-256 of the canonical formula encoding — sole source of instance identity."""
     payload = json.dumps(formula.to_dict(), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -36,11 +42,7 @@ def _cert_hash(payload: str) -> str:
 
 @dataclass
 class CertificateGenerationRequest:
-    """Request that a solver (future CDCL) emit a certificate.
-
-    Generation is deliberately separated from verification: solvers may produce
-    certificates; only an independent checker may promote them to verified.
-    """
+    """Request that a solver emit a certificate (generation only, not verification)."""
 
     format: CertificateFormat = CertificateFormat.DRAT
     instance_hash: str = ""
@@ -50,41 +52,63 @@ class CertificateGenerationRequest:
 
 
 class CertificateVerifier(ABC):
-    """Protocol for independent certificate verifiers."""
-
     @abstractmethod
     def verify(
         self,
         formula: CNFFormula,
         certificate_payload: str,
         *,
-        instance_hash: str = "",
+        claimed_instance_hash: str = "",
     ) -> CertificateRecord:
         ...
 
 
 class DRATCertificateVerifier(CertificateVerifier):
-    """Independent DRAT verifier."""
+    """Independent DRAT/DRUP verifier bound to the actual formula."""
+
+    def __init__(self, profile: ProofProfile = ProofProfile.DRAT) -> None:
+        self.profile = profile
 
     def verify(
         self,
         formula: CNFFormula,
         certificate_payload: str,
         *,
-        instance_hash: str = "",
+        claimed_instance_hash: str = "",
     ) -> CertificateRecord:
         t0 = time.perf_counter()
         cert_h = _cert_hash(certificate_payload)
-        inst_h = instance_hash or _instance_hash(formula)
+        computed_hash = _instance_hash(formula)
+
+        if claimed_instance_hash and claimed_instance_hash != computed_hash:
+            return CertificateRecord(
+                schema_version=CERTIFICATE_SCHEMA_VERSION,
+                format=self.profile.value,
+                certificate_hash=cert_h,
+                instance_hash=computed_hash,
+                valid=False,
+                checker_id=DRATChecker.checker_id,
+                checker_version=DRATChecker.checker_version,
+                verification_message=(
+                    f"Claimed instance_hash does not match formula: "
+                    f"claimed={claimed_instance_hash}, computed={computed_hash}"
+                ),
+                steps_checked=0,
+                runtime_seconds=time.perf_counter() - t0,
+                details={
+                    "claimed_instance_hash": claimed_instance_hash,
+                    "computed_instance_hash": computed_hash,
+                },
+            )
 
         try:
-            cert = parse_drat(certificate_payload, max_var=formula.num_vars)
+            cert = parse_drat(certificate_payload)
         except ValueError as e:
             return CertificateRecord(
                 schema_version=CERTIFICATE_SCHEMA_VERSION,
-                format=CertificateFormat.DRAT.value,
+                format=self.profile.value,
                 certificate_hash=cert_h,
-                instance_hash=inst_h,
+                instance_hash=computed_hash,
                 valid=False,
                 checker_id=DRATChecker.checker_id,
                 checker_version=DRATChecker.checker_version,
@@ -93,12 +117,14 @@ class DRATCertificateVerifier(CertificateVerifier):
                 runtime_seconds=time.perf_counter() - t0,
             )
 
-        result: DRATCheckResult = DRATChecker().check(formula, cert)
+        result: DRATCheckResult = DRATChecker().check(
+            formula, cert, profile=self.profile
+        )
         return CertificateRecord(
             schema_version=CERTIFICATE_SCHEMA_VERSION,
-            format=CertificateFormat.DRAT.value,
+            format=self.profile.value,
             certificate_hash=cert.content_hash(),
-            instance_hash=inst_h,
+            instance_hash=computed_hash,
             valid=result.valid,
             checker_id=DRATChecker.checker_id,
             checker_version=DRATChecker.checker_version,
@@ -109,11 +135,10 @@ class DRATCertificateVerifier(CertificateVerifier):
         )
 
 
-# Formats with a real independent checker in this repository.
 SUPPORTED_FORMATS = frozenset(
     {
         CertificateFormat.DRAT,
-        CertificateFormat.DRUP,  # DRUP is DRAT without essential RAT use; same checker
+        CertificateFormat.DRUP,
     }
 )
 
@@ -126,10 +151,13 @@ def verify_certificate(
     instance_hash: str = "",
     expected_instance_hash: Optional[str] = None,
 ) -> CertificateRecord:
-    """Dispatch to the appropriate independent checker.
+    """Verify payload against formula under the requested format.
 
-    Never promotes solver-reported UNSAT. LRAT and unknown formats are rejected
-    until a dedicated checker exists.
+    Instance identity is always hash(formula). Parameters:
+      - instance_hash: optional claim; must equal hash(formula) if provided.
+      - expected_instance_hash: compared to hash(formula), never to instance_hash.
+
+    A forged instance_hash cannot produce a valid record.
     """
     if isinstance(format, str):
         try:
@@ -137,54 +165,77 @@ def verify_certificate(
         except ValueError:
             format = CertificateFormat.UNKNOWN
 
-    inst_h = instance_hash or _instance_hash(formula)
+    computed_hash = _instance_hash(formula)
     cert_h = _cert_hash(payload)
+    fmt_value = (
+        format.value if isinstance(format, CertificateFormat) else str(format)
+    )
 
-    if expected_instance_hash is not None and expected_instance_hash != inst_h:
+    if instance_hash and instance_hash != computed_hash:
         return CertificateRecord(
             schema_version=CERTIFICATE_SCHEMA_VERSION,
-            format=format.value if isinstance(format, CertificateFormat) else str(format),
+            format=fmt_value,
             certificate_hash=cert_h,
-            instance_hash=inst_h,
+            instance_hash=computed_hash,
+            valid=False,
+            checker_id="none",
+            checker_version=CERTIFICATE_SCHEMA_VERSION,
+            verification_message=(
+                f"Claimed instance_hash does not match formula: "
+                f"claimed={instance_hash}, computed={computed_hash}"
+            ),
+            details={
+                "claimed_instance_hash": instance_hash,
+                "computed_instance_hash": computed_hash,
+            },
+        )
+
+    if expected_instance_hash is not None and expected_instance_hash != computed_hash:
+        return CertificateRecord(
+            schema_version=CERTIFICATE_SCHEMA_VERSION,
+            format=fmt_value,
+            certificate_hash=cert_h,
+            instance_hash=computed_hash,
             valid=False,
             checker_id="none",
             checker_version=CERTIFICATE_SCHEMA_VERSION,
             verification_message=(
                 f"Instance hash mismatch: expected {expected_instance_hash}, "
-                f"got {inst_h}"
+                f"got {computed_hash}"
             ),
             details={
                 "expected_instance_hash": expected_instance_hash,
-                "actual_instance_hash": inst_h,
+                "computed_instance_hash": computed_hash,
             },
         )
 
     if format not in SUPPORTED_FORMATS:
         return CertificateRecord(
             schema_version=CERTIFICATE_SCHEMA_VERSION,
-            format=format.value if isinstance(format, CertificateFormat) else str(format),
+            format=fmt_value,
             certificate_hash=cert_h,
-            instance_hash=inst_h,
+            instance_hash=computed_hash,
             valid=False,
             checker_id="none",
             checker_version=CERTIFICATE_SCHEMA_VERSION,
             verification_message=(
-                f"Unsupported certificate format: {format.value if isinstance(format, CertificateFormat) else format}. "
+                f"Unsupported certificate format: {fmt_value}. "
                 f"Supported: {[f.value for f in SUPPORTED_FORMATS]}"
             ),
         )
 
-    return DRATCertificateVerifier().verify(
-        formula, payload, instance_hash=inst_h
+    if format == CertificateFormat.DRUP:
+        profile = ProofProfile.DRUP
+    else:
+        profile = ProofProfile.DRAT
+
+    return DRATCertificateVerifier(profile=profile).verify(
+        formula, payload, claimed_instance_hash=""
     )
 
 
 def record_certificate_provenance(record: CertificateRecord) -> Dict[str, Any]:
-    """Stable provenance dict suitable for experiment manifests.
-
-    Distinguishes verification (checker_id/version, valid) from any generation
-    metadata the caller may attach separately.
-    """
+    """Stable provenance dict. role is always 'verification'."""
     return {
         "certificate_schema_version": record.schema_version,
         "certificate_format": record.format,
@@ -196,5 +247,5 @@ def record_certificate_provenance(record: CertificateRecord) -> Dict[str, Any]:
         "verification_message": record.verification_message,
         "steps_checked": record.steps_checked,
         "runtime_seconds": record.runtime_seconds,
-        "role": "verification",  # never confused with generation
+        "role": "verification",
     }
