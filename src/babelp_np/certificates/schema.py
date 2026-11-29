@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field, asdict, fields
+from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Dict, Mapping, Optional
@@ -24,28 +24,50 @@ class CertificateSchemaVersion(str, Enum):
     V0_2_0 = "0.2.0"
 
 
-def _freeze_mapping(d: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Recursively freeze dicts into MappingProxyType for shallow immutability."""
-    frozen: Dict[str, Any] = {}
-    for k, v in d.items():
-        if isinstance(v, dict):
-            frozen[k] = _freeze_mapping(v)
-        elif isinstance(v, list):
-            frozen[k] = tuple(
-                _freeze_mapping(x) if isinstance(x, dict) else x for x in v
-            )
-        else:
-            frozen[k] = v
-    return MappingProxyType(frozen)
+def _deep_freeze(obj: Any) -> Any:
+    """Recursively freeze mappings, lists, tuples, and sets into immutable forms.
+
+    - dict / Mapping -> MappingProxyType of frozen items
+    - list / tuple   -> tuple of frozen items
+    - set / frozenset -> frozenset of frozen items
+    - other values   -> returned unchanged (assumed immutable scalars)
+    """
+    if isinstance(obj, MappingProxyType):
+        return MappingProxyType({k: _deep_freeze(v) for k, v in obj.items()})
+    if isinstance(obj, dict):
+        return MappingProxyType({k: _deep_freeze(v) for k, v in obj.items()})
+    if isinstance(obj, Mapping) and not isinstance(obj, (str, bytes)):
+        return MappingProxyType({k: _deep_freeze(v) for k, v in obj.items()})
+    if isinstance(obj, (list, tuple)):
+        return tuple(_deep_freeze(x) for x in obj)
+    if isinstance(obj, (set, frozenset)):
+        return frozenset(_deep_freeze(x) for x in obj)
+    return obj
+
+
+def _to_plain(obj: Any) -> Any:
+    """Convert frozen structures back to plain JSON-serializable containers."""
+    if isinstance(obj, MappingProxyType) or (
+        isinstance(obj, Mapping) and not isinstance(obj, (str, bytes, dict))
+    ):
+        return {k: _to_plain(v) for k, v in obj.items()}
+    if isinstance(obj, dict):
+        return {k: _to_plain(v) for k, v in obj.items()}
+    if isinstance(obj, tuple):
+        return [_to_plain(x) for x in obj]
+    if isinstance(obj, list):
+        return [_to_plain(x) for x in obj]
+    if isinstance(obj, frozenset):
+        return sorted((_to_plain(x) for x in obj), key=lambda x: str(x))
+    return obj
 
 
 @dataclass(frozen=True)
 class CertificateRecord:
     """Immutable provenance record for a verified (or rejected) certificate.
 
-    The dataclass is frozen. Nested ``details`` is stored as a MappingProxyType
-    (and nested dicts/lists are recursively frozen) so callers cannot mutate
-    provenance after construction.
+    The dataclass is frozen. Nested ``details`` is deeply frozen so no mutable
+    nested object can be recovered or mutated through the record.
     """
 
     schema_version: str = CERTIFICATE_SCHEMA_VERSION
@@ -61,13 +83,11 @@ class CertificateRecord:
     runtime_seconds: Optional[float] = None
 
     def __post_init__(self) -> None:
-        raw = self.details
-        if not isinstance(raw, MappingProxyType):
-            object.__setattr__(self, "details", _freeze_mapping(dict(raw or {})))
+        object.__setattr__(self, "details", _deep_freeze(dict(self.details or {})))
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return a plain (mutable) dict snapshot for serialization."""
-        d = {
+        """Plain mutable dict snapshot for serialization (deterministic keys)."""
+        return {
             "schema_version": self.schema_version,
             "format": self.format,
             "certificate_hash": self.certificate_hash,
@@ -76,11 +96,10 @@ class CertificateRecord:
             "checker_id": self.checker_id,
             "checker_version": self.checker_version,
             "verification_message": self.verification_message,
-            "details": json.loads(json.dumps(dict(self.details))),
+            "details": _to_plain(self.details),
             "steps_checked": self.steps_checked,
             "runtime_seconds": self.runtime_seconds,
         }
-        return d
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2, sort_keys=True)
