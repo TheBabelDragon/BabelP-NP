@@ -16,7 +16,7 @@ BabelP-NP is a proof-carrying computational experimentation platform:
 - Generating adversarial, planted, structured, phase-transition, and hard-UNSAT families
 - Measuring empirical scaling (nodes, decisions, conflicts, propagations, runtime, memory, certificate cost)
 - Immutable experiment manifests, checkpoint/resume, content-addressed artifacts
-- Lean 4 formalization of assignment semantics, CNF evaluation, witness correctness, unit propagation, bounded DPLL, and SAT→3SAT schema
+- Lean 4 workspace scaffold prepared for incremental formalization (no complete proofs claimed in this release)
 - Exporting reproducible experiment artifacts (JSON)
 - Versioned API contracts for future ecosystem adapters
 
@@ -34,10 +34,7 @@ BabelP-NP is a proof-carrying computational experimentation platform:
 ```bash
 git clone https://github.com/TheBabelDragon/BabelP-NP.git
 cd BabelP-NP
-git checkout feat/babelp-np-proof-carrying-v0.2
-
 pip install -e ".[dev]"
-
 python -m babelp_np.experiments.demo_sat
 pytest -q
 ```
@@ -47,6 +44,23 @@ Lean (optional):
 ```bash
 cd lean && lake build
 ```
+
+## Browser Lab (v0.1)
+
+Static SAT research workbench under [`web/`](web/):
+
+- DIMACS CNF edit/import/export
+- Browser DPLL (Web Worker, cancellable, resource limits)
+- Independent DRAT/DRUP certificate checking
+- Deterministic generators and session experiment manifests
+
+Python remains the reference implementation. Shared parity vectors live in
+`shared/test_vectors/`. Browser unit tests: `node web/tests/run_node_tests.mjs`.
+
+Deployed via GitHub Pages from `web/` on pushes to `main` (see `.github/workflows/static.yml`).
+Typical URL: `https://thebabeldragon.github.io/BabelP-NP/`
+
+See [docs/BROWSER_LAB.md](docs/BROWSER_LAB.md).
 
 ## Core Principles
 
@@ -67,6 +81,8 @@ cd lean && lake build
 - [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md)
 - [docs/REDUCTIONS.md](docs/REDUCTIONS.md)
 - [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md)
+- [docs/BROWSER_LAB.md](docs/BROWSER_LAB.md)
+- [docs/CI.md](docs/CI.md)
 
 ## License
 

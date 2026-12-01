@@ -56,3 +56,17 @@ jobs:
         with:
           name: demo-results-py${{ matrix.python-version }}
           path: artifacts/
+
+  browser-tests:
+    name: browser-lab (node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Browser lab unit tests
+        run: node web/tests/run_node_tests.mjs

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BabelP-NP Browser Lab v0.1</title>
+  <link rel="stylesheet" href="css/lab.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>BabelP-NP Browser Lab</h1>
+      <span class="tag">v0.1 · proof-carrying SAT research workbench</span>
+    </div>
+    <span class="tag">Python remains the reference implementation</span>
+  </header>
+
+  <nav class="tabs">
+    <button type="button" data-tab="workbench" class="active">SAT Workbench</button>
+    <button type="button" data-tab="certs">Certificate Verification</button>
+    <button type="button" data-tab="lab">Experiment Laboratory</button>
+    <button type="button" data-tab="results">Results</button>
+  </nav>
+
+  <main>
+    <p class="notice">
+      Browser execution is resource-limited and not a claim about asymptotic complexity.
+      Solver-reported <strong>UNSAT is never “verified”</strong> without an independent certificate check or exhaustive evidence.
+      This lab does not claim to resolve P vs NP.
+    </p>
+
+    <section data-tab-panel="workbench">
+      <div class="panel">
+        <h2>CNF input (DIMACS)</h2>
+        <textarea id="cnf-input" spellcheck="false"></textarea>
+        <div class="row">
+          <button type="button" class="action secondary" id="btn-parse">Parse / hash</button>
+          <button type="button" class="action secondary" id="btn-export-dimacs">Export DIMACS</button>
+          <span id="formula-stats" class="tag"></span>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Browser DPLL</h2>
+        <div class="row">
+          <label>max decisions <input id="max-decisions" type="number" value="1000000" min="1" /></label>
+          <label>max nodes <input id="max-nodes" type="number" value="2000000" min="1" /></label>
+          <button type="button" class="action" id="btn-solve">Solve</button>
+          <button type="button" class="action danger" id="btn-cancel" disabled>Cancel</button>
+        </div>
+        <div id="solver-result"></div>
+      </div>
+    </section>
+
+    <section data-tab-panel="certs" class="hidden">
+      <div class="panel">
+        <h2>Independent certificate check</h2>
+        <p class="notice">Verification is separate from solving. DRUP is RUP-only; DRAT allows RUP and RAT.</p>
+        <div class="row">
+          <label>Profile
+            <select id="cert-profile">
+              <option value="drat">DRAT</option>
+              <option value="drup">DRUP</option>
+            </select>
+          </label>
+          <label>Claimed instance hash (optional)
+            <input id="claimed-hash" type="text" placeholder="leave empty to skip claim check" size="40" />
+          </label>
+        </div>
+        <textarea id="cert-input" placeholder="DRAT/DRUP lines ending with 0"></textarea>
+        <div class="row">
+          <button type="button" class="action" id="btn-verify-cert">Verify certificate</button>
+          <button type="button" class="action secondary" id="btn-export-cert">Download certificate</button>
+        </div>
+        <div id="cert-result"></div>
+      </div>
+    </section>
+
+    <section data-tab-panel="lab" class="hidden">
+      <div class="panel">
+        <h2>Deterministic generators</h2>
+        <div class="row">
+          <label>Family
+            <select id="gen-family">
+              <option value="random">random k-SAT</option>
+              <option value="planted">planted SAT</option>
+              <option value="structured">structured chain (UNSAT)</option>
+              <option value="phase">phase-transition density</option>
+              <option value="hard">hard-UNSAT units</option>
+            </select>
+          </label>
+          <label>n <input id="gen-n" type="number" value="12" min="1" max="200" /></label>
+          <label>m <input id="gen-m" type="number" value="40" min="0" max="2000" /></label>
+          <label>seed <input id="gen-seed" type="number" value="42" /></label>
+          <label><input id="gen-run" type="checkbox" checked /> solve after generate</label>
+          <button type="button" class="action" id="btn-gen">Generate</button>
+        </div>
+        <pre class="out" id="gen-provenance"></pre>
+      </div>
+    </section>
+
+    <section data-tab-panel="results" class="hidden">
+      <div class="panel">
+        <h2>Session experiment history</h2>
+        <div class="chart" id="runtime-chart" aria-label="runtime bars"></div>
+        <div class="row">
+          <button type="button" class="action secondary" id="btn-export-manifest">Export JSON manifest</button>
+        </div>
+        <table class="hist">
+          <thead>
+            <tr>
+              <th>#</th><th>family</th><th>seed</th><th>status</th><th>verification</th>
+              <th>ms</th><th>decisions</th><th>memory</th><th>hash</th>
+            </tr>
+          </thead>
+          <tbody id="history-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    BabelP-NP Browser Lab v0.1 · offline Web Worker execution · no server, no API keys ·
+    empirical tools only
+  </footer>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

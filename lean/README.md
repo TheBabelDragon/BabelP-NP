@@ -1,6 +1,8 @@
 # Lean Formalization Workspace
 
-Placeholder for incremental formalization of:
+Scaffold only. No theorems are proven in this release.
+
+Intended future targets:
 
 - Boolean assignment semantics
 - CNF evaluation
@@ -10,4 +12,4 @@ Placeholder for incremental formalization of:
 
 Requires Lean 4. See [docs/FORMAL_VERIFICATION.md](../docs/FORMAL_VERIFICATION.md).
 
-No proofs are claimed complete in Genesis v0.1.
+`BabelPNP.lean` currently contains only an empty namespace and comments.
