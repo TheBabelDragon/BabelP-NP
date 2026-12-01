@@ -12,6 +12,29 @@ let worker = null;
 let pendingId = 0;
 const pending = new Map();
 
+function settleAllPending(statusResult) {
+  for (const [id, p] of pending) {
+    try {
+      p.resolve(statusResult);
+    } catch (_) {
+      /* already settled */
+    }
+  }
+  pending.clear();
+}
+
+function destroyWorker() {
+  if (!worker) return;
+  try {
+    worker.onmessage = null;
+    worker.onerror = null;
+    worker.terminate();
+  } catch (_) {
+    /* ignore */
+  }
+  worker = null;
+}
+
 function ensureWorker() {
   if (worker) return worker;
   worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
@@ -25,7 +48,7 @@ function ensureWorker() {
       return;
     }
     if (msg.type === "cancelled") {
-      p.resolve({ status: "cancelled" });
+      p.resolve({ status: "cancelled", verification_level: "unverified" });
       pending.delete(msg.id);
       return;
     }
@@ -38,6 +61,17 @@ function ensureWorker() {
       pending.delete(msg.id);
     }
   };
+  worker.onerror = (err) => {
+    // Surface unexpected worker failures and clear pending work.
+    const message = err?.message || "Worker error";
+    for (const [, p] of pending) {
+      try {
+        p.reject(new Error(message));
+      } catch (_) {}
+    }
+    pending.clear();
+    destroyWorker();
+  };
   return worker;
 }
 
@@ -46,13 +80,34 @@ function workerCall(type, payload) {
   const w = ensureWorker();
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage({ type, id, payload });
+    try {
+      w.postMessage({ type, id, payload });
+    } catch (e) {
+      pending.delete(id);
+      reject(e);
+    }
   });
 }
 
+/**
+ * Genuinely cancel in-flight work.
+ * Cooperative cancel is attempted first; the worker is then terminated and
+ * recreated so no unresolved promises or stale state remain.
+ */
 function cancelWorker() {
-  if (!worker) return;
-  worker.postMessage({ type: "cancel", id: String(++pendingId) });
+  if (!worker) {
+    settleAllPending({ status: "cancelled", verification_level: "unverified" });
+    return;
+  }
+  // Best-effort cooperative cancel (may race with termination).
+  try {
+    worker.postMessage({ type: "cancel", id: String(++pendingId) });
+  } catch (_) {
+    /* ignore */
+  }
+  // Force-terminate to guarantee progress and clear any long-running loop.
+  destroyWorker();
+  settleAllPending({ status: "cancelled", verification_level: "unverified" });
 }
 
 function showTab(name) {

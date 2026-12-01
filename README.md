@@ -16,7 +16,7 @@ BabelP-NP is a proof-carrying computational experimentation platform:
 - Generating adversarial, planted, structured, phase-transition, and hard-UNSAT families
 - Measuring empirical scaling (nodes, decisions, conflicts, propagations, runtime, memory, certificate cost)
 - Immutable experiment manifests, checkpoint/resume, content-addressed artifacts
-- Lean 4 formalization of assignment semantics, CNF evaluation, witness correctness, unit propagation, bounded DPLL, and SAT→3SAT schema
+- Lean 4 workspace scaffold prepared for incremental formalization (no complete proofs claimed in this release)
 - Exporting reproducible experiment artifacts (JSON)
 - Versioned API contracts for future ecosystem adapters
 

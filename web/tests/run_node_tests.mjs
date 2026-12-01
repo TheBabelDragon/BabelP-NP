@@ -125,5 +125,51 @@ await test("resource limit", () => {
   assert(["resource_limit", "sat", "unsat"].includes(r.status));
 });
 
+await test("exact max_nodes boundary never exceeds", () => {
+  const big = randomKSat(25, 100, 3, 11).formula;
+  const limit = 20;
+  const r = solveDpll(big, { maxNodes: limit, maxDecisions: 1_000_000 });
+  if (r.status === "resource_limit") {
+    assert(r.reason === "max_nodes");
+    assert(r.stats.nodes <= limit, `nodes ${r.stats.nodes} > limit ${limit}`);
+  } else {
+    assert(r.stats.nodes <= limit);
+  }
+});
+
+await test("exact max_decisions boundary never exceeds", () => {
+  const big = randomKSat(20, 80, 3, 13).formula;
+  const limit = 15;
+  const r = solveDpll(big, { maxNodes: 1_000_000, maxDecisions: limit });
+  if (r.status === "resource_limit") {
+    assert(r.reason === "max_decisions");
+    assert(r.stats.decisions <= limit, `decisions ${r.stats.decisions} > limit ${limit}`);
+  } else {
+    assert(r.stats.decisions <= limit);
+  }
+});
+
+await test("cooperative cancellation via shouldCancel", () => {
+  const big = randomKSat(40, 160, 3, 17).formula;
+  let calls = 0;
+  const r = solveDpll(big, {
+    maxNodes: 1_000_000,
+    maxDecisions: 1_000_000,
+    shouldCancel: () => {
+      calls++;
+      return calls > 30;
+    },
+  });
+  assert(r.status === "cancelled", `expected cancelled, got ${r.status}`);
+  assert(r.verification_level === "unverified");
+});
+
+await test("cancellation is distinct from resource_limit", () => {
+  const f = parseDimacs("p cnf 1 2\n1 0\n-1 0\n");
+  const r = solveDpll(f, { shouldCancel: () => true });
+  assert(r.status === "cancelled");
+  assert(r.status !== "resource_limit");
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

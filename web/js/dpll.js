@@ -119,11 +119,15 @@ export function solveDpll(formula, options = {}) {
   }
 
   function dpll() {
-    stats.nodes++;
     if (shouldCancel()) return { status: "cancelled" };
-    if (stats.nodes > maxNodes) return { status: "resource_limit", reason: "max_nodes" };
-    if (stats.decisions > maxDecisions)
+    // Enforce limits before charging this node so reported consumption never
+    // silently exceeds the configured bounds.
+    if (stats.nodes >= maxNodes)
+      return { status: "resource_limit", reason: "max_nodes" };
+    if (stats.decisions >= maxDecisions)
       return { status: "resource_limit", reason: "max_decisions" };
+
+    stats.nodes++;
 
     const up = unitPropagate();
     if (up === "cancel") return { status: "cancelled" };
@@ -145,13 +149,15 @@ export function solveDpll(formula, options = {}) {
     if (v < 0) return { status: "unsat" };
 
     for (const val of [true, false]) {
+      if (stats.decisions >= maxDecisions)
+        return { status: "resource_limit", reason: "max_decisions" };
       const snap = snapshot();
       assignment[v] = val;
       stats.decisions++;
       const res = dpll();
       if (res.status === "sat" || res.status === "cancelled" || res.status === "resource_limit")
         return res;
-      restore(snap);
+      restore(snap); // complete assignment restoration
     }
     return { status: "unsat" };
   }
