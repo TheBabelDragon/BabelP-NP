@@ -120,15 +120,16 @@ export function solveDpll(formula, options = {}) {
 
   function dpll() {
     if (shouldCancel()) return { status: "cancelled" };
-    // Enforce limits before charging this node so reported consumption never
-    // silently exceeds the configured bounds.
+    // Node budget: enforce before charging this node so reported consumption
+    // never silently exceeds the configured bound.
     if (stats.nodes >= maxNodes)
       return { status: "resource_limit", reason: "max_nodes" };
-    if (stats.decisions >= maxDecisions)
-      return { status: "resource_limit", reason: "max_decisions" };
 
     stats.nodes++;
 
+    // Unit propagation and pure-literal elimination are free w.r.t. the
+    // decision budget. They may still solve (or refute) the formula even
+    // when no further decisions are permitted.
     const up = unitPropagate();
     if (up === "cancel") return { status: "cancelled" };
     if (up === "conflict") return { status: "unsat" };
@@ -148,6 +149,9 @@ export function solveDpll(formula, options = {}) {
     const v = pickVar();
     if (v < 0) return { status: "unsat" };
 
+    // Decision budget is enforced only immediately before making a branch
+    // decision. Propagation and terminal SAT/UNSAT detection remain allowed
+    // at the decision limit.
     for (const val of [true, false]) {
       if (stats.decisions >= maxDecisions)
         return { status: "resource_limit", reason: "max_decisions" };

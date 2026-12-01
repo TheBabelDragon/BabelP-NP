@@ -171,5 +171,58 @@ await test("cancellation is distinct from resource_limit", () => {
   assert(r.status !== "resource_limit");
 });
 
+// --- Decision-budget semantics ---
+
+await test("unit-clause SAT solves with maxDecisions: 0", () => {
+  // Single positive unit clause forces x1=true via propagation only.
+  const f = parseDimacs("p cnf 1 1\n1 0\n");
+  const r = solveDpll(f, { maxDecisions: 0, maxNodes: 1000 });
+  assert(r.status === "sat", `expected sat, got ${r.status}`);
+  assert(r.stats.decisions === 0, `decisions ${r.stats.decisions} != 0`);
+  assert(verifySatWitness(f, r.assignment));
+});
+
+await test("formula solved entirely by unit propagation uses zero decisions", () => {
+  // x1 forced true, then x2 forced true by ( -1 2 )
+  const f = parseDimacs("p cnf 2 2\n1 0\n-1 2 0\n");
+  const r = solveDpll(f, { maxDecisions: 0, maxNodes: 1000 });
+  assert(r.status === "sat", `expected sat, got ${r.status}`);
+  assert(r.stats.decisions === 0);
+  assert(verifySatWitness(f, r.assignment));
+});
+
+await test("formula requiring a branch returns resource_limit with zero decisions", () => {
+  // Both polarities appear; neither unit prop nor pure literals can force a value.
+  // A real decision is required.
+  const f = parseDimacs("p cnf 2 2\n1 2 0\n-1 -2 0\n");
+  const r = solveDpll(f, { maxDecisions: 0, maxNodes: 1000 });
+  assert(r.status === "resource_limit", `expected resource_limit, got ${r.status}`);
+  assert(r.reason === "max_decisions");
+  assert(r.stats.decisions === 0);
+});
+
+await test("propagation may finish after consuming the final permitted decision", () => {
+  // Both polarities present — no pure-literal shortcut. One decision on x1
+  // yields a unit on x2 via (-1 2); propagation finishes the solve.
+  const f = parseDimacs("p cnf 2 3\n1 2 0\n-1 2 0\n1 -2 0\n");
+  const r0 = solveDpll(f, { maxDecisions: 0, maxNodes: 1000 });
+  assert(r0.status === "resource_limit", `expected resource_limit at 0, got ${r0.status}`);
+  const r = solveDpll(f, { maxDecisions: 1, maxNodes: 1000 });
+  assert(r.status === "sat", `expected sat, got ${r.status}`);
+  assert(r.stats.decisions <= 1, `decisions ${r.stats.decisions} > 1`);
+  assert(verifySatWitness(f, r.assignment));
+});
+
+await test("decision statistics never exceed configured limit", () => {
+  const big = randomKSat(18, 70, 3, 19).formula;
+  for (const limit of [0, 1, 3, 10]) {
+    const r = solveDpll(big, { maxDecisions: limit, maxNodes: 50_000 });
+    assert(
+      r.stats.decisions <= limit,
+      `limit=${limit} but decisions=${r.stats.decisions}`
+    );
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
