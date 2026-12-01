@@ -4,6 +4,8 @@
 
 > This is research infrastructure, **not** a claimed solution to P vs NP.
 
+**[Launch Browser Lab](https://thebabeldragon.github.io/BabelP-NP/)** — live GitHub Pages deployment of the static SAT research workbench.
+
 ## Status: Genesis v0.2 — Proof-Carrying SAT
 
 BabelP-NP is a proof-carrying computational experimentation platform:
@@ -58,7 +60,8 @@ Python remains the reference implementation. Shared parity vectors live in
 `shared/test_vectors/`. Browser unit tests: `node web/tests/run_node_tests.mjs`.
 
 Deployed via GitHub Pages from `web/` on pushes to `main` (see `.github/workflows/static.yml`).
-Typical URL: `https://thebabeldragon.github.io/BabelP-NP/`
+
+**Live deployment:** [https://thebabeldragon.github.io/BabelP-NP/](https://thebabeldragon.github.io/BabelP-NP/)
 
 See [docs/BROWSER_LAB.md](docs/BROWSER_LAB.md).
 
